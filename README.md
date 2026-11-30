@@ -579,7 +579,7 @@ palettes or files are used. The style rules are in `art/STYLE.md`:
 | Buildings | Houses in four tiers per race; elf treehouses, dwarf hill homes, orc tents, lizardfolk stilt huts and tall town houses; 22 special buildings; town hall, castle, star fort and university; campfire; a windmill with turning sails; the seven great works (cathedral, university, palace, canal, harbour works, boulevards, world fair) |
 | Nature | Trees and nature objects for all four seasons; mountain peaks with jagged ridges |
 | Ground | Seamless textures for 12 land biomes in four seasons, painted by the graphics card and by the CPU fallback; roads, streets, yards, plazas, bridges, stone walls and palisades, towers, gates, fences, fields in six growth stages, and town props |
-| Water | Animated deep sea, open ocean, shallows and lakes that shade with the depth of the seabed, and drifting shore foam |
+| Water | Animated deep sea, open ocean, shallows and lakes that shade with the depth of the seabed, drifting shore foam, and rivers with textured water, muddy banks and ice in winter |
 | Armies | Spearmen, archers and musketeers for every race in their realm's colour; light and heavy cavalry; catapult and cannon with firing frames; dragon, wyvern, giant and troll; monster lairs; trade caravans |
 | Effects | Flames, smoke puffs in six sizes, a falling meteor, an impact flash for meteors and lightning, and clouds whose shadows sweep the land |
 | Interface | Resource icons, nine-slice menu frames and buttons, a cursor, wood and paper textures |
@@ -588,4 +588,4 @@ palettes or files are used. The style rules are in `art/STYLE.md`:
 | Map labels and the Chronicle | Town name ribbons with tails in the realm's colour (gold for capitals), flags with cloth folds and pixel emblems, and 12 framed Chronicle pictures |
 | Title screen | A painted golden-hour valley (snowy peaks, a castle, a village, a windmill, a river and pines) in four layers that drift at different speeds, with clouds |
 
-Still drawn in code: rivers, lightning bolts, rain and snow, and the skies and hills of the side-view scenes.
+Still drawn in code: waterfalls, lightning bolts, rain and snow, and the skies and hills of the side-view scenes.
