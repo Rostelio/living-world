@@ -1,5 +1,5 @@
 import { selectiveOutline, slot } from './pixelkit.js';
-import { fromSheet, anySheet } from '../sprites.js';
+import { fromSheet, anySheet, SPRITES, frameCanvas, tagFrame } from '../sprites.js';
 import { ART_SCALE } from '../sprite-config.js';
 import { groundTexels16 } from './ground-art.js';
 const TREES = new Set(['oak', 'birch', 'pine', 'palm', 'jungle', 'dead']);
@@ -483,6 +483,8 @@ export class Tiles16 {
     const flow = this.riverFlow();
     const rc = hex('#3d8fd0'), rl = hex('#7cc0ec'), bank = hex('#8a7a52');
     const centre = (t) => [(t % w - tx0) * T16 + 8 + (((hash2(t % w, (t / w) | 0, S + 9) * 3) | 0) - 1), (((t / w) | 0) - ty0) * T16 + 8 + (((hash2((t / w) | 0, t % w, S + 10) * 3) | 0) - 1)];
+    const RIV = riverArt(); // Aseprite river textures: then the channels are painted after the chunk is sized (below)
+    const rivPts = [];
     for (let ty = ty0 - 1; ty < ty0 + CHUNK + 1; ty++) for (let tx = tx0 - 1; tx < tx0 + CHUNK + 1; tx++) {
       if (tx < 0 || ty < 0 || tx >= w || ty >= h) continue;
       const i = ty * w + tx;
@@ -495,6 +497,7 @@ export class Tiles16 {
       const sdx = bpt[0] - a[0], sdy = bpt[1] - a[1], sl = Math.hypot(sdx, sdy) || 1;
       const amp = (hash2(tx, ty, S + 11) - 0.5) * 6;
       const fall = !frozen && (biome[i] === B.MOUNTAIN || biome[i] === B.HILLS) && biome[nx] !== B.MOUNTAIN && biome[nx] !== B.HILLS && !isW(nx);
+      if (RIV) { for (let s = 0; s <= 64; s++) { const t = s / 64, bow = Math.sin(t * Math.PI) * amp; rivPts.push([a[0] + sdx * t - (sdy / sl) * bow, a[1] + sdy * t + (sdx / sl) * bow, wd, frozen, fall && s >= 28 && s <= 40]); } continue; }
       for (let s = 0; s <= 32; s++) {
         const t = s / 32;
         const bow = Math.sin(t * Math.PI) * amp;
@@ -522,6 +525,7 @@ export class Tiles16 {
       octx.imageSmoothingEnabled = false;
       octx.drawImage(cv, 0, 0, PX * K, PX * K);
     }
+    if (RIV && rivPts.length) paintRivers(octx, PX * K, K, rivPts, RIV);
     const put2 = (spr, sx, sy, sw, sh, dx, dy, dw, dh) => { // dx.. in chunk pixels (16 per tile)
       const a = spr._art ? ART_SCALE : 1; // an Aseprite canvas is already doubled
       octx.drawImage(spr, sx * a, sy * a, sw * a, sh * a, dx * K, dy * K, dw * K, dh * K);
@@ -637,4 +641,38 @@ export function terrainPalette() {
   SEA5.forEach((c, i) => { wrow[i] = c; }); LAKE5.forEach((c, i) => { wrow[8 + i] = c; }); wrow[12] = MUD; wrow[13] = POOL; wrow[14] = POOLHI;
   rows.push(wrow);
   return rows; // 16 rows × 16 colours
+}
+
+// ---------- Aseprite rivers (scripts/art/water.mjs: river, tags water, bank, ice; 32×32) ----------
+let RIVER_ART;
+function riverArt() {
+  if (RIVER_ART !== undefined) return RIVER_ART;
+  if (!SPRITES.sheets.has('river')) return (RIVER_ART = null);
+  const get = (tag) => { const f = frameCanvas('river', tagFrame('river', tag, 0), [32, 32]); return f && f.getContext('2d').getImageData(0, 0, 32, 32).data; };
+  const water = get('water'), bank = get('bank'), ice = get('ice');
+  return (RIVER_ART = water && bank && ice ? { water, bank, ice } : null);
+}
+// Channels at the chunk's full resolution (K art pixels per chunk pixel): every bank first, then the
+// water over them, so banks never cut into a channel; waterfalls froth white. pts: [x, y, half-width,
+// frozen, waterfall] in chunk pixels along each meandering segment.
+function paintRivers(ctx, FW, K, pts, A) {
+  const im = ctx.getImageData(0, 0, FW, FW), d = im.data;
+  const over = (x, y, r, g, b, a) => {
+    if (x < 0 || y < 0 || x >= FW || y >= FW) return;
+    const o = (y * FW + x) * 4, da = d[o + 3] / 255, na = a + da * (1 - a);
+    if (na <= 0) return;
+    d[o] = (r * a + d[o] * da * (1 - a)) / na; d[o + 1] = (g * a + d[o + 1] * da * (1 - a)) / na; d[o + 2] = (b * a + d[o + 2] * da * (1 - a)) / na; d[o + 3] = na * 255;
+  };
+  const tex = (T, x, y) => { const o = (((y & 31) << 5) + (x & 31)) * 4; return [T[o], T[o + 1], T[o + 2]]; };
+  for (const pass of [0, 1, 2]) for (const [px, py, wd, frozen, fall] of pts) {
+    const cx = Math.round(px * K), cy = Math.round(py * K), R = wd * K + (pass === 0 ? K : 0);
+    if (pass === 2 && !fall) continue;
+    for (let dy = -R - 1; dy <= R + 1; dy++) for (let dx = -R - 1; dx <= R + 1; dx++) {
+      const r2 = dx * dx + dy * dy, x = cx + dx, y = cy + dy;
+      if (pass === 0) { if (r2 > R * R) continue; const c = tex(A.bank, x, y); over(x, y, c[0], c[1], c[2], r2 > (R - 1) * (R - 1) && (x + y) & 1 ? 0.5 : 0.9); }
+      else if (pass === 1) { if (r2 > R * R - K) continue; const c = tex(frozen ? A.ice : A.water, x, y), edge = r2 > (R - K) * (R - K); over(x, y, edge ? Math.min(255, c[0] + 26) : c[0], edge ? Math.min(255, c[1] + 26) : c[1], edge ? Math.min(255, c[2] + 20) : c[2], 1); }
+      else { if (r2 > (R + K) * (R + K) || hash2(x, y, 12) > 0.6) continue; over(x, y, 236, 246, 252, 1); }
+    }
+  }
+  ctx.putImageData(im, 0, 0);
 }

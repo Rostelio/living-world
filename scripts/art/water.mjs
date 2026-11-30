@@ -66,3 +66,34 @@ export const WATER = {
   tile_lake: sheet((f) => water('lake', f)),
   shore_foam: sheet(foam),
 };
+
+// river: 32×32 seamless textures the chunk baker paints river channels with (src/render/tiles16.js):
+// tags water (running water with light streaks), bank (wet mud and pebbles), ice (frozen, cracked)
+function riverWater() {
+  const g = new Pix(32, 32), r = ['#2a6aa8', '#347cbc', '#3d8fd0', '#62aae0', '#a8d8f4'];
+  for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) {
+    const n = pnoise(x, y, 8, 31) * 0.6 + pnoise(x, y, 4, 32) * 0.4;
+    let c = n > 0.68 ? r[3] : n < 0.3 ? r[1] : r[2];
+    const st = Math.sin(TAU * (x / 32 * 2 + y / 32 * 3) + pnoise(x, y, 8, 33) * 3);
+    if (st > 0.93 && (x + y) % 3) c = r[4];
+    else if (st < -0.95) c = r[0];
+    g.p(x, y, c);
+  }
+  return g;
+}
+function riverBank() {
+  const g = new Pix(32, 32), r = ['#4e3e28', '#6e5a3a', '#8a7a52', '#a8966a'];
+  for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) {
+    const n = pnoise(x, y, 4, 41) * 0.7 + rnd(x, y, 42) * 0.3;
+    g.p(x, y, n > 0.7 ? r[3] : n < 0.32 ? r[1] : r[2]);
+  }
+  for (let i = 0; i < 14; i++) { const x = Math.floor(rnd(i, 1, 43) * 31), y = Math.floor(rnd(i, 2, 43) * 31), c = ['#8a8488', '#b6b0aa', '#5e5a62'][i % 3]; g.r(x, y, 2, 1, c).p(x, y + 1, '#3a3640'); }
+  return g;
+}
+function riverIce() {
+  const g = new Pix(32, 32), r = ['#a8c8e0', '#c8dcee', '#dceaf6', '#f4f8fc'];
+  for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) { const n = pnoise(x, y, 8, 51); g.p(x, y, n > 0.66 ? r[3] : n < 0.3 ? r[1] : r[2]); }
+  for (let i = 0; i < 3; i++) { let x = Math.floor(rnd(i, 1, 52) * 32), y = Math.floor(rnd(i, 2, 52) * 32); for (let k = 0; k < 14; k++) { g.p(((x % 32) + 32) % 32, ((y % 32) + 32) % 32, r[0]); x += rnd(i, k, 53) < 0.5 ? 1 : 0; y += 1; } }
+  return g;
+}
+WATER.river = () => ({ frames: [riverWater(), riverBank(), riverIce()], tags: [['water', 0, 0, 1000], ['bank', 1, 1, 1000], ['ice', 2, 2, 1000]] });
