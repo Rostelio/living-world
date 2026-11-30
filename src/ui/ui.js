@@ -2,6 +2,7 @@ import * as LB from '../sim/latebalance.js';
 import { sceneView } from '../render/scene.js';
 export function openScene(spec) { sceneView.show(spec, () => sceneView.hide()); }
 import * as DEPTH from '../sim/depth.js';
+import * as ACC from '../sim/accord.js';
 import * as MK from '../sim/markets.js';
 import { LANGS, setLang, t, currentLang } from './i18n.js';
 import { UK_EVENTS } from './lang-uk-events.js';
@@ -159,6 +160,11 @@ function onClick(e) {
       break;
     }
     case 'cancelTrade': cancelTrade(me.id, +d.civ); refreshAll(true); break;
+    case 'cancelPact': ACC.cancelPact(me.id, +d.civ, d.type); refreshAll(true); break;
+    case 'callCongress': { const r = ACC.callCongress(me); if (!r.ok) toast(r.reason, 'bad'); refreshAll(true); break; }
+    case 'congressVote': ACC.voteCongress(me, +d.i, +d.v); refreshAll(true); break;
+    case 'congressLobby': { const r = ACC.lobby(me, +d.i, +d.v); toast(r.ok ? `${r.n} realm${r.n === 1 ? '' : 's'} swayed.` : r.reason, r.ok ? 'good' : 'bad'); refreshAll(true); break; }
+    case 'counterSpy': { const r = DEPTH.hireCounterSpies(me); if (!r.ok) toast(r.reason, 'bad'); refreshAll(true); break; }
     case 'breakAlliance': breakAlliance(me.id, +d.civ); refreshAll(true); break;
     case 'declareWar': {
       const o = S().civs[+d.civ];

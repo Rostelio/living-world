@@ -17,6 +17,8 @@ export const MEMORY_KINDS = {
   war_aid: { text: 'fought at our side', v: 20, years: 30 },
   honourable_peace: { text: 'made an honourable peace', v: 6, years: 12 },
   hero_saved: { text: 'sent their hero to aid us', v: 14, years: 20 },
+  pact_broken: { text: 'broke their pact with us', v: -24, years: 25 },
+  condemned_us: { text: 'condemned us before the congress', v: -12, years: 15 },
 };
 
 // Temperament of a realm's current ruler (from character traits)
@@ -42,6 +44,9 @@ export function temperament(civ) {
   if (greed > 1.2) labels.push('Greedy');
   return { war, grudge, loyal, greed, label: labels.join(', ') || 'Even-tempered' };
 }
+
+// Phase 23: a realm's reputation (0–100), how far others trust its word
+export function repChange(c, d) { if (c) c.rep = Math.max(0, Math.min(100, (c.rep ?? 60) + d)); }
 
 // `who` remembers what `about` did
 export function remember(who, about, kind, extra = {}) {

@@ -9,7 +9,7 @@ import { G, S, log, civOf } from './state.js';
 import { invalidateMods, mods } from './mods.js';
 import { atWar, warsOf, allied, rel, opinion } from './diplomacy.js';
 import { TECH } from '../data/techs.js';
-import { remember } from './memory.js';
+import { remember, repChange } from './memory.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const YEAR = 360;
@@ -140,6 +140,8 @@ export const SCHEMES = {
   discord: { name: 'Sow Discord', icon: '🐍', desc: 'Rumours and bribes: −10 stability for the target for 2 years.', months: 8, cost: 2 },
   steal: { name: 'Steal Knowledge', icon: '📖', desc: 'Copy one technology the target knows and we do not.', months: 10, cost: 2 },
   incite: { name: 'Incite Revolt', icon: '🔥', desc: 'Stir unrest in the target\'s towns; a revolt may follow.', months: 12, cost: 3 },
+  sabotage: { name: 'Sabotage', icon: '💣', desc: 'Wreck a building in one of their largest towns.', months: 9, cost: 2.5 },
+  smear: { name: 'Smear Campaign', icon: '🗞', desc: 'Spread tales of their treachery: −12 reputation, and their neighbours trust them less.', months: 8, cost: 2 },
 };
 export const SCHEME_LIST = Object.keys(SCHEMES);
 export const schemeCost = (c, k) => Math.round(income(c) * SCHEMES[k].cost + 40);
@@ -151,8 +153,9 @@ export function spymaster(c) {
 }
 export function schemeOdds(c, target, k) {
   const sm = spymaster(c), tm = spymaster(civOf(target));
-  const base = { spy: 0.85, discord: 0.7, steal: 0.55, incite: 0.5 }[k];
-  return clamp(base + (sm.int - tm.int) * 0.04 + (sm.schemer ? 0.1 : 0), 0.1, 0.95);
+  const base = { spy: 0.85, discord: 0.7, steal: 0.55, incite: 0.5, sabotage: 0.55, smear: 0.65 }[k];
+  const guard = (civOf(target).counterSpy || 0) > S().day ? 0.2 : 0; // Phase 23: counter-spies
+  return clamp(base + (sm.int - tm.int) * 0.04 + (sm.schemer ? 0.1 : 0) - guard, 0.1, 0.95);
 }
 export function canScheme(c, target, k) {
   const T = civOf(target);
@@ -180,10 +183,11 @@ function schemesMonthly(c) {
     if (!T?.alive) { c.schemes = c.schemes.filter((x) => x !== sc); continue; }
     sc.progress++;
     // each month there is a small chance the agents are caught
-    if (G.rng.chance((1 - sc.odds) * 0.06)) {
+    if (G.rng.chance((1 - sc.odds) * 0.06 * ((T.counterSpy || 0) > S().day ? 2.5 : 1))) {
       c.schemes = c.schemes.filter((x) => x !== sc);
       rel(sc.target, c.id).grudge = (rel(sc.target, c.id).grudge || 0) + 25;
       remember(sc.target, c.id, 'insulted');
+      repChange(c, -6);
       const msg = `${SCHEMES[sc.kind].icon} Agents of ${c.displayName} were caught in ${T.displayName}: the ${SCHEMES[sc.kind].name.toLowerCase()} is exposed!`;
       if (c.isPlayer || T.isPlayer) log(msg, { civ: S().playerId, type: c.isPlayer ? 'bad' : 'good', toast: true });
       continue;
@@ -195,7 +199,9 @@ function schemesMonthly(c) {
     else if (sc.kind === 'discord') addMod(T, 'Sown discord', { stability: -10 }, 24);
     else if (sc.kind === 'steal') { const t = T.techs.find((x) => !c.techs.includes(x) && !TECH[x]?.race); if (t) { c.techs.push(t); invalidateMods(c); } }
     else if (sc.kind === 'incite') { for (const s of setts(T)) s.unrest = Math.min(100, (s.unrest || 0) + 30); }
-    const what = { spy: 'our spies now report from', discord: 'discord spreads in', steal: 'stolen knowledge arrives from', incite: 'revolt stirs in' }[sc.kind];
+    else if (sc.kind === 'sabotage') { sc.hit = sabotage(T); }
+    else if (sc.kind === 'smear') { repChange(T, -12); for (const o of st.civs) if (o.alive && o.id !== T.id && o.contacts?.includes(T.id)) rel(o.id, T.id).grudge += 4; }
+    const what = { spy: 'our spies now report from', discord: 'discord spreads in', steal: 'stolen knowledge arrives from', incite: 'revolt stirs in', sabotage: sc.hit ? `${sc.hit} lies wrecked in` : 'our saboteurs found nothing to wreck in', smear: 'tales of treachery spread about' }[sc.kind];
     if (c.isPlayer) log(`${SCHEMES[sc.kind].icon} Scheme succeeded: ${what} ${T.displayName}.`, { civ: c.id, type: 'good', toast: true });
     else if (T.isPlayer && sc.kind !== 'spy') log(`${SCHEMES[sc.kind].icon} Someone is working against us: ${SCHEMES[sc.kind].name.toLowerCase()} in our realm.`, { civ: T.id, type: 'bad', toast: true });
   }
@@ -204,8 +210,31 @@ function aiSchemes(c) {
   if (c.isPlayer || c.rebel || (c.schemes || []).length || !G.rng.chance(0.02)) return;
   const target = c.rival ?? c.ambition?.def;
   if (target == null || !civOf(target)?.alive) return;
-  const k = G.rng.chance(0.4) ? 'spy' : G.rng.chance(0.5) ? 'discord' : G.rng.chance(0.5) ? 'steal' : 'incite';
+  const k = G.rng.chance(0.35) ? 'spy' : G.rng.chance(0.4) ? 'discord' : G.rng.chance(0.4) ? 'steal' : G.rng.chance(0.4) ? 'sabotage' : G.rng.chance(0.5) ? 'smear' : 'incite';
   if (canScheme(c, target, k).ok && c.treasury > schemeCost(c, k) * 3) startScheme(c, target, k);
+}
+
+// Phase 23: wreck one building (not the town hall or walls) in one of the target's larger towns
+const SAFE = new Set(['town_hall', 'walls', 'farm', 'house', 'houses']);
+function sabotage(T) {
+  const big = setts(T).sort((a, b) => b.pop - a.pop).slice(0, 3);
+  const s = big[(G.rng.next() * big.length) | 0];
+  if (!s) return null;
+  const ks = Object.keys(s.buildings || {}).filter((k) => s.buildings[k] > 0 && !SAFE.has(k));
+  if (!ks.length) return null;
+  const k = ks[(G.rng.next() * ks.length) | 0];
+  s.buildings[k] -= 1;
+  if (s.buildings[k] <= 0) delete s.buildings[k];
+  invalidateMods(T);
+  return `the ${k.replace(/_/g, ' ')} of ${s.name}`;
+}
+export const counterSpyCost = (c) => Math.round(income(c) * 3 + 60);
+export function hireCounterSpies(c) {
+  if ((c.counterSpy || 0) > S().day) return { ok: false, reason: 'Counter-spies are already at work' };
+  const cost = counterSpyCost(c);
+  if (c.treasury < cost) return { ok: false, reason: `Costs ${cost} gold` };
+  c.treasury -= cost; c.counterSpy = S().day + 5 * YEAR;
+  return { ok: true };
 }
 
 // ---------------- Monthly ----------------

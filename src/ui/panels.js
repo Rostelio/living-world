@@ -5,6 +5,8 @@ import { ROUTE_NAMES, canOpenRoute, routeBetween, linkedForTrade } from '../sim/
 import { MISSIONS, DECISIONS, DECISION_LIST, canTakeDecision, decisionCost, SCHEMES, SCHEME_LIST, schemeCost, schemeOdds, canScheme, spymaster, spiedOn, escortCost, routeRaided } from '../sim/depth.js';
 import { WORKS, WORK_LIST, WORK_RATES, canBuildWork, workCost, adminShare, adminReach, ambitionText } from '../sim/latebalance.js';
 import { temperament, memoryValue, memoryText } from '../sim/memory.js';
+import * as ACC from '../sim/accord.js';
+import { counterSpyCost } from '../sim/depth.js';
 import { scoreOf, SCORE_PARTS, rankings } from '../sim/score.js';
 import { TRAITS as PTRAITS } from '../world/regions.js';
 import { slotsOf, slotsUsed } from '../sim/settlements.js';
@@ -180,6 +182,7 @@ function economy(civ) {
 // ---------------- Diplomacy ----------------
 const OFFER_TEXT = {
   trade: 'proposes a trade agreement', alliance: 'proposes an alliance',
+  nap: 'proposes a non-aggression pact for ten years', access: 'proposes mutual military access', guarantee: 'offers to guarantee our independence',
   peace_white: 'offers a white peace', peace_gold: 'demands tribute for peace', peace_vassal: 'demands your vassalage for peace', peace_goal: 'demands its war goal for peace',
 };
 const likely = (ev) => ev.accept ? `<span class="good small">Likely to accept (${ev.score > 0 ? '+' : ''}${ev.score})</span>` : `<span class="bad small">Will refuse (${ev.score})</span>`;
@@ -190,6 +193,37 @@ function warBar(w, me) {
   const my = side === 'att' ? w.score : -w.score;
   const pct = 50 + my / 2;
   return `<div class="bar" style="height:10px;position:relative"><i style="width:${pct}%;background:linear-gradient(90deg,#4c7a3a,#8fd16b)"></i></div><div class="row between small muted"><span>War score ${my > 0 ? '+' : ''}${Math.round(my)}</span><span>Exhaustion ${Math.round(side === 'att' ? w.exhA : w.exhD)}</span><span>${w.battles} battles</span></div>`;
+}
+
+// Phase 23: our word among nations, and the congress of realms
+function congressCard(civ) {
+  const st = S(), me = civ.id, rp = ACC.repOf(me);
+  let h = `<div class="card"><div class="row between"><span><b>Our reputation:</b> <span class="${rp >= 60 ? 'good' : rp < 40 ? 'bad' : ''}" title="${E('How far other realms trust our word. Breaking alliances (−15) and pacts (−25), being caught scheming (−6) and being condemned (−15) lower it; keeping pacts to the end (+4), honouring guarantees and attending congresses raise it. It drifts back towards 60. Realms weigh it in every treaty we propose.')}" style="cursor:help">${rp} · ${ACC.repLabel(rp)}</span></span>`;
+  const cc = ACC.canCallCongress(civ);
+  h += `<button class="btn sm" data-action="callCongress" ${cc.ok ? '' : 'disabled'} title="${E(cc.ok ? `Invite the realms we know to a congress (${cc.cost} gold). Resolutions are chosen from the state of the world.` : cc.reason)}">📜 Call a congress</button></div>`;
+  const cg = st.congress;
+  if (cg) {
+    const H = st.civs[cg.host], mine = cg.members.includes(me), left = Math.max(0, Math.ceil((cg.ends - st.day) / 30));
+    h += `<div style="margin-top:6px"><b>📜 ${E(cg.name)}</b> <span class="small muted">hosted by ${E(H.baseName)} · ${cg.members.length} realms · closes in ${left} month${left === 1 ? '' : 's'}</span></div>`;
+    if (!mine) h += '<div class="small muted">We were not invited — the realms here do not know us.</div>';
+    cg.res.forEach((res, i) => {
+      const R = ACC.RESOLUTIONS[res.k], t = ACC.tally(res, cg.members), tot = Math.max(1, t.yes + t.no), v = res.votes[me] || 0;
+      h += `<div class="card" style="margin-top:4px"><div class="row between"><span title="${E(R.desc)}" style="cursor:help">${R.icon} <b>${E(ACC.resName(res))}</b></span><span class="small"><span class="good">${t.yes}</span> for · <span class="bad">${t.no}</span> against</span></div>`;
+      h += `<div class="bar" style="height:8px;margin:3px 0"><i style="width:${(t.yes / tot) * 100}%;background:linear-gradient(90deg,#4c7a3a,#8fd16b)"></i></div><div class="small muted">${E(R.desc)}</div>`;
+      if (mine) {
+        h += `<div class="row" style="gap:4px;margin-top:4px">`;
+        for (const [val, lab] of [[1, 'For'], [0, 'Abstain'], [-1, 'Against']]) h += `<button class="btn sm ${v === val ? 'primary' : ''}" data-action="congressVote" data-i="${i}" data-v="${val}">${lab}</button>`;
+        h += `<button class="btn sm" data-action="congressLobby" data-i="${i}" data-v="${v >= 0 ? 1 : -1}" ${v === 0 ? 'disabled' : ''} title="${E(`Spend ${ACC.lobbyCost(civ)} gold to win the undecided realms that do not dislike us to our side.`)}">💰 Lobby</button></div>`;
+        if (res.k === 'condemn' && res.target !== me && v > 0) h += `<div class="small bad">${E(st.civs[res.target].baseName)} will remember our vote.</div>`;
+      }
+      h += '</div>';
+    });
+  } else if (st.congressHistory?.length) {
+    const last = st.congressHistory[st.congressHistory.length - 1];
+    h += `<div class="small muted" style="margin-top:4px">Last: ${E(last.name)}, ${shortDate(last.day)} — ${last.lines.map(E).join(' · ')}</div>`;
+  }
+  h += `<div class="small muted" style="margin-top:4px">The next great congress meets around ${shortDate(st.nextCongress ?? 0)}.</div></div>`;
+  return h;
 }
 
 function diplomacy(civ) {
@@ -204,6 +238,7 @@ function diplomacy(civ) {
       h += `<div class="card row between"><div class="row">${flagImg(F)}<span><b style="color:${F.color}">${E(F.displayName)}</b> ${OFFER_TEXT[o.type]}${o.amount ? ` (${o.amount} gold)` : ''}.</span></div><div class="row"><button class="btn sm primary" data-action="offer" data-id="${o.id}" data-accept="1">Accept</button><button class="btn sm" data-action="offer" data-id="${o.id}" data-accept="0">Reject</button></div></div>`;
     }
   }
+  h += congressCard(civ);
   const crises = playsOf(me);
   if (crises.length) {
     h += '<h3>Crises</h3>';
@@ -245,6 +280,10 @@ function diplomacy(civ) {
     if (civ.rival === o.id || o.rival === me) h += '<span class="tag bad">Rival</span>';
     if ((o.ae || 0) > 30) h += '<span class="tag bad">Aggressive</span>';
     if (r.marriage) h += '<span class="tag good">💍 Marriage</span>';
+    if (ACC.napActive(me, o.id)) h += `<span class="tag good" title="${E(ACC.PACTS.nap.desc)}">🕊 Pact until Y${Math.floor(r.nap / 360) + 1}</span>`;
+    if (r.access) h += '<span class="tag">🚩 Access</span>';
+    if (ACC.guarantees(me, o.id)) h += '<span class="tag good">🛡 We guarantee them</span>';
+    if (ACC.guarantees(o.id, me)) h += '<span class="tag good">🛡 Guarantees us</span>';
     if (hasClaim(me, o.id)) h += '<span class="tag gold" title="Our house has a blood claim on their throne">Claim</span>';
     if (hasClaim(o.id, me)) h += '<span class="tag bad" title="Their house has a claim on our throne">Claims us</span>';
     h += '</div>';
@@ -260,6 +299,7 @@ function diplomacy(civ) {
     h += stat('Population', fmt(civPopulation(o))) + stat('Personality', PERSONALITIES[o.personality]?.name ?? '—');
     h += stat('Faith', `<span style="color:${faithOf(o.faith)?.color}">${E(faithOf(o.faith)?.short || '—')}</span>`) + stat('Living std.', (o.sol ?? 5).toFixed(1));
     h += stat('Temperament', `<span title="How their ruler's character shapes war, grudges and loyalty">${E(temperament(o).label)}</span>`);
+    { const rp = ACC.repOf(o.id); h += stat('Reputation', `<span title="How far other realms trust their word (0–100)">${rp} · ${ACC.repLabel(rp)}</span>`, rp >= 60 ? 'good' : rp < 40 ? 'bad' : ''); }
     if (spiedOn(civ, o.id)) { // Phase 21: what our spies report
       const regs = st.armies.filter((a) => a.civ === o.id).reduce((s, a) => s + Object.values(a.units).reduce((x, y) => x + y, 0), 0);
       h += stat('👁 Spies: treasury', fmt(o.treasury)) + stat('👁 Spies: regiments', fmt(regs));
@@ -309,7 +349,18 @@ function diplomacy(civ) {
       else if (canTrade(me, o.id)) { const ev = evaluate(me, o.id, 'trade'); h += `<button class="btn sm" data-action="propose" data-civ="${o.id}" data-type="trade" title="${evTip(ev)}">Propose trade${ev.accept ? '' : ' ✗'}</button>`; }
       if (r.ally) h += `<button class="btn sm" data-action="breakAlliance" data-civ="${o.id}">Break alliance</button>`;
       else { const ev = evaluate(me, o.id, 'alliance'); h += `<button class="btn sm" data-action="propose" data-civ="${o.id}" data-type="alliance" title="${evTip(ev)}">Propose alliance${ev.accept ? '' : ' ✗'}</button>`; }
+      for (const type of ['nap', 'access', 'guarantee']) { // Phase 23: treaties
+        const P = ACC.PACTS[type];
+        const live = type === 'nap' ? ACC.napActive(me, o.id) : type === 'access' ? ACC.hasAccess(me, o.id) : ACC.guarantees(me, o.id);
+        if (live) { h += `<button class="btn sm" data-action="cancelPact" data-civ="${o.id}" data-type="${type}" title="${E(type === 'nap' ? 'Ends the pact early: −10 reputation and they will remember it.' : type === 'guarantee' ? 'Withdraw our guarantee: −5 reputation.' : 'Revoke military access.')}">${P.icon} End ${type === 'nap' ? 'pact' : type === 'access' ? 'access' : 'guarantee'}</button>`; continue; }
+        if (type === 'guarantee' && ACC.guarantees(o.id, me)) continue;
+        const cp = ACC.canPact(me, o.id, type);
+        if (!cp.ok) { if (type !== 'guarantee') h += `<button class="btn sm" disabled title="${E(P.desc + ' ' + cp.reason)}">${P.icon} ${E(P.name)}</button>`; continue; }
+        const ev = evaluate(me, o.id, type);
+        h += `<button class="btn sm" data-action="propose" data-civ="${o.id}" data-type="${type}" title="${E(P.desc)}&#10;${evTip(ev)}">${P.icon} ${type === 'guarantee' ? 'Guarantee them' : E(P.name)}${ev.accept ? '' : ' ✗'}</button>`;
+      }
       const dw = canDeclareWar(me, o.id);
+      if (dw.ok && ACC.napActive(me, o.id)) h += `<span class="small bad" style="align-self:center">Attacking breaks our pact (−25 reputation)</span>`;
       if (!dw.ok) h += `<button class="btn sm" disabled title="${E(dw.reason)}">Make demands</button>`;
       else for (const k in DEMANDS) { const c = canStartPlay(me, o.id, k); h += `<button class="btn sm" style="border-color:#a33" data-action="startPlay" data-civ="${o.id}" data-type="${k}" ${c.ok ? '' : 'disabled'} title="${E(c.ok ? DEMANDS[k].desc + ' Starts a crisis that can lead to war.' : c.reason)}">Demand: ${DEMANDS[k].short}</button>`; }
       h += '</div>';
@@ -1037,7 +1088,8 @@ function court(civ) {
     const sm = spymaster(civ);
     const targets = (civ.contacts || []).map((id) => st.civs[id]).filter((o) => o?.alive).sort((a, b) => opinion(civ.id, a.id) - opinion(civ.id, b.id));
     G.ui.schemeTarget = targets.some((o) => o.id === G.ui.schemeTarget) ? G.ui.schemeTarget : targets[0]?.id;
-    h += `<h3>Schemes</h3><div class="small muted">Your schemer: <b>${E(sm.name || '—')}</b> (intrigue ${sm.int}${sm.schemer ? ', a born schemer' : ''}). Agents may be caught, which angers the target.</div>`;
+    h += `<h3>Schemes</h3><div class="small muted">Your schemer: <b>${E(sm.name || '—')}</b> (intrigue ${sm.int}${sm.schemer ? ', a born schemer' : ''}). Agents may be caught, which angers the target and costs us reputation.</div>`;
+    { const on = (civ.counterSpy || 0) > st.day; h += `<div class="row" style="gap:6px;margin:4px 0"><button class="btn sm" data-action="counterSpy" ${on ? 'disabled' : ''} title="${E(`For 5 years foreign agents in our realm are less likely to succeed (−20%) and far more likely to be caught. Costs ${counterSpyCost(civ)} gold.`)}">🕵 Hire counter-spies</button>${on ? `<span class="small good">Counter-spies at work until ${shortDate(civ.counterSpy)}</span>` : ''}</div>`; }
     for (const [i, sc] of (civ.schemes || []).entries()) h += `<div class="card" style="margin-top:4px"><div class="row between"><span>${SCHEMES[sc.kind].icon} <b>${E(SCHEMES[sc.kind].name)}</b> against ${E(st.civs[sc.target]?.baseName || '?')}</span><button class="btn sm" data-action="cancelScheme" data-i="${i}">Recall</button></div><div class="bar" style="margin:3px 0"><i style="width:${(sc.progress / sc.months) * 100}%"></i></div><div class="small muted">${sc.progress}/${sc.months} months · ${Math.round(sc.odds * 100)}% chance to stay hidden</div></div>`;
     if (targets.length) {
       h += `<div class="row" style="gap:6px;margin:6px 0"><span class="small">Target</span><select data-input="schemeTarget">${targets.map((o) => `<option value="${o.id}" ${o.id === G.ui.schemeTarget ? 'selected' : ''}>${E(o.displayName)} (${opinion(civ.id, o.id) > 0 ? '+' : ''}${opinion(civ.id, o.id)})</option>`).join('')}</select></div><div class="row" style="flex-wrap:wrap;gap:4px">`;

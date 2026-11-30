@@ -589,3 +589,25 @@ palettes or files are used. The style rules are in `art/STYLE.md`:
 | Title screen | A painted golden-hour valley (snowy peaks, a castle, a village, a windmill, a river and pines) in four layers that drift at different speeds, with clouds |
 
 Still drawn in code: waterfalls, lightning bolts, rain and snow, and the skies and hills of the side-view scenes.
+
+## Phase 23
+
+**Deeper diplomacy**
+- **Reputation:** every realm has a reputation from 0 to 100 that other realms weigh in every treaty.
+  - It falls when a realm breaks an alliance (−15), attacks a realm it has a pact with (−25), is caught scheming (−6) or is condemned by a congress (−15).
+  - It rises when a realm keeps a pact to its end (+4), honours a guarantee (+4) or attends a congress (+1).
+  - Over time it drifts back towards 60. Realms below 40 are distrusted, which lowers everyone's opinion of them.
+- **Treaties:** besides trade and alliances, realms can now agree to:
+  - a non-aggression pact for ten years (AI realms keep them unless their word is already worthless);
+  - mutual military access, so armies may cross each other's lands;
+  - a guarantee of independence for a weaker realm, which makes the guarantor join any war against it.
+
+  AI realms propose and accept these too.
+- **Congresses:** about every 25 years the greatest realm hosts a congress of the realms it knows. One of the three greatest realms can also call one (at most once every 15 years, for gold).
+  - Members vote on up to three resolutions chosen from the state of the world: condemn an aggressor, a general peace, free seas (+8% gold for 15 years), or an exchange of learning (+10% knowledge for 10 years).
+  - Votes are weighted by size, and gold can win the undecided to your side.
+  - A condemned realm remembers who voted against it.
+- **Espionage:**
+  - Two new schemes: sabotage (wreck a building in one of their largest towns) and a smear campaign (−12 reputation, and their neighbours trust them less).
+  - Counter-spies make foreign agents in your realm weaker and far more likely to be caught for five years.
+- `node tests/diplomacy23.mjs [years]` plays a headless game and reports pacts, congresses and reputations.

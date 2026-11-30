@@ -5,7 +5,8 @@ import { PERSONALITIES } from '../data/governments.js';
 import { UNITS } from '../data/military.js';
 import { clamp } from '../core/util.js';
 import { faithOpinion } from './culture.js';
-import { remember, memoryItems, temperament } from './memory.js';
+import { remember, memoryItems, temperament, repChange } from './memory.js';
+import { evaluatePact, signPact, napActive, hasAccess, guarantees, onWarDeclared, PACTS } from './accord.js';
 
 // ---------------- Relations ----------------
 const key = (a, b) => (a < b ? `${a}-${b}` : `${b}-${a}`);
@@ -38,7 +39,7 @@ export function enemiesOf(c) {
 }
 // May an army of civ `c` stand in territory owned by `o`?
 export function mayEnter(c, o) {
-  return o < 0 || o === c || allied(c, o) || vassalPair(c, o) || atWar(c, o);
+  return o < 0 || o === c || allied(c, o) || vassalPair(c, o) || atWar(c, o) || hasAccess(c, o);
 }
 
 const ENMITY = {
@@ -68,6 +69,11 @@ export function opinionBreakdown(a, b) {
   if (A.rival === b || B.rival === a) items.push(['Rivalry', -15]);
   if (A.rebel?.parent === b || B.rebel?.parent === a) items.push(['Rebellion', -40]);
   if (r.marriage) items.push(['Royal marriage', 20]);
+  // Phase 23: treaties and each other's word
+  if (napActive(a, b)) items.push(['Non-aggression pact', 8]);
+  if (r.access) items.push(['Military access', 5]);
+  if (guarantees(a, b) || guarantees(b, a)) items.push(['Guarantee of independence', 15]);
+  for (const X of [A, B]) if ((X.rep ?? 60) < 40) items.push([`${X.baseName}'s word is doubted`, -Math.round((40 - X.rep) * 0.4)]);
   if (A.ruler?.dynasty && A.ruler.dynasty === B.ruler?.dynasty) items.push([`Same house (${A.ruler.dynasty})`, 25]);
   const fo = faithOpinion(a, b);
   if (fo) items.push(fo);
@@ -136,6 +142,8 @@ export function evaluate(from, to, type, extra = {}) {
   const reasons = [];
   let score = 0;
   const add = (label, v) => { score += v; reasons.push([label, Math.round(v)]); };
+  if (PACTS[type]) { evaluatePact(from, to, type, add); return { accept: score > 0, score: Math.round(score), reasons }; }
+  if (type === 'trade' || type === 'alliance') add('Their reputation', ((civOf(from).rep ?? 60) - 60) * 0.4);
   if (type === 'trade') {
     if (!canTrade(from, to)) return { accept: false, score: -999, reasons: [['No contact or at war', -999]] };
     add('Opinion', op * 0.6);
@@ -198,6 +206,7 @@ export function breakAlliance(a, b, quiet = false) {
   rel(a, b).ally = false;
   rel(a, b).grudge += 20;
   remember(b, a, 'alliance_broken');
+  if (!quiet) repChange(civOf(a), -15);
   if (!quiet) log(`The alliance between ${civOf(a).displayName} and ${civOf(b).displayName} is broken.`, { civ: involvesPlayer(a, b) ? G.state.playerId : a, type: involvesPlayer(a, b) ? 'bad' : 'world', toast: involvesPlayer(a, b) });
 }
 const involvesPlayer = (...ids) => ids.includes(G.state.playerId);
@@ -212,6 +221,7 @@ export function propose(from, to, type, extra = {}) {
   if (!ev.accept) return { ok: false, reason: `${T.displayName} declines.`, ev };
   if (type === 'trade') signTrade(from, to);
   else if (type === 'alliance') signAlliance(from, to);
+  else if (PACTS[type]) signPact(from, to, type);
   else if (type.startsWith('peace')) acceptPeace(extra.war, from, type, extra.amount, extra.setts);
   return { ok: true, ev };
 }
@@ -230,6 +240,9 @@ export function addOffer(from, to, type, extra = {}) {
     peace_vassal: `${F.displayName} demands that you become their vassal.`,
     peace_provinces: `${F.displayName} demands ${(extra.setts || []).map((id) => S().settlements[id]?.name).join(', ')} for peace.`,
     peace_goal: `${F.displayName} demands what they went to war for.`,
+    nap: `${F.displayName} proposes a non-aggression pact for ten years.`,
+    access: `${F.displayName} proposes mutual military access.`,
+    guarantee: `${F.displayName} offers to guarantee our independence.`,
   }[type];
   log(text + ' (Diplomacy)', { civ: to, type: 'info', toast: true });
 }
@@ -241,6 +254,7 @@ export function answerOffer(id, accept) {
   if (!accept) { rel(o.from, o.to).grudge += 5; if (o.type === 'alliance' || o.type === 'trade') remember(o.from, o.to, 'offer_refused'); return; }
   if (o.type === 'trade' && canTrade(o.from, o.to)) signTrade(o.from, o.to);
   else if (o.type === 'alliance') signAlliance(o.from, o.to);
+  else if (PACTS[o.type]) signPact(o.from, o.to, o.type);
   else if (o.type.startsWith('peace')) {
     const w = st.wars.find((x) => x.id === o.war);
     if (w) acceptPeace(w, o.from, o.type, o.amount, o.setts);
@@ -256,6 +270,8 @@ export function canDeclareWar(a, b) {
   if (vassalPair(a, b) && A.overlord !== b) return { ok: false, reason: 'Your vassal' };
   if (A.overlord >= 0 && A.overlord !== b) return { ok: false, reason: 'Vassals cannot declare war' };
   if (inTruce(a, b)) return { ok: false, reason: 'Truce in effect' };
+  if (guarantees(a, b)) return { ok: false, reason: 'We guarantee their independence' };
+  if (!A.isPlayer && napActive(a, b) && (A.rep ?? 60) > 25) return { ok: false, reason: 'Non-aggression pact' };
   const W = G.world;
   const myLand = new Set(A.settlements.map((id) => W.landmass[S().settlements[id].tile]));
   const reach = A.contacts.includes(b) || A.seaContacts?.includes(b) || B.settlements.some((id) => myLand.has(W.landmass[S().settlements[id].tile]));
@@ -296,6 +312,7 @@ export function declareWar(a, b) {
     } else if (c.overlord === a) joinWar(w, 'att', c.id);
     else if (!c.isPlayer && allied(c.id, a) && opinion(c.id, a) > 30 && G.rng.chance(clamp(0.6 * temperament(c).loyal, 0, 0.95))) joinWar(w, 'att', c.id);
   }
+  if (!independence) onWarDeclared(w, a, b); // Phase 23: broken pacts, guarantors
   const p = st.playerId;
   const involved = w.att.includes(p) || w.def.includes(p);
   const allies = (side) => side.length > 1 ? ` (with ${side.slice(1).map((c) => civOf(c).baseName).join(', ')})` : '';

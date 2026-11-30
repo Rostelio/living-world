@@ -21,6 +21,7 @@ import { civMonthly } from './economy.js';
 import { yearlyGovernment } from './government.js';
 import { lateMonthly, lateYearly } from './latebalance.js';
 import { depthMonthly } from './depth.js';
+import { accordMonthly, accordYearly } from './accord.js';
 import * as REL from './religion.js';
 import { religionMonthly, religionYearly } from './religion.js';
 import { monstersMonthlyAll } from './monsters.js';
@@ -136,6 +137,7 @@ function monthly() {
   timed('plays', PLAYS.playsMonthly);
   timed('civilWars', civilWarsMonthly);
   timed('diplomacy', diplomacyMonthly);
+  timed('accord', accordMonthly); // Phase 23: congresses, pacts
   emit('month');
 }
 
@@ -151,6 +153,7 @@ function yearly() {
     updateContacts(civ);
     AI.aiYearly(civ);
     diplomacyYearly(civ);
+    accordYearly(civ); // Phase 23: reputation, AI treaties
     memoryYearly(civ);
     heroesYearly(civ);
     cabinetYearly(civ);
